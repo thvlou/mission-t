@@ -2,6 +2,65 @@
 
 **바로 플레이:** https://mission-t.mission-t.workers.dev
 
+> **원본 출처**
+> 이 프로젝트는 Flowing(https://flowing.to)의 웹 게임 컴포넌트 **"Tesla Roadster Game"** 을 레퍼런스로 삼아, 동작 원리만 분석해서 새로 만든 학습용 프로젝트예요.
+> - 원본 게임: https://flowing.to/components/roadster (전체 화면: https://flowing.to/components/roadster/fullscreen)
+> - 원본 제작·운영: Flowing (flowing.to). 원본 페이지에 개인 제작자 이름은 따로 표기되어 있지 않고, Flowing 라이선스 페이지(https://flowing.to/licence)에는 자료의 제공자가 "Kabarza, Inh. Fateh Khodamoradi"로 적혀 있어요.
+> - 원본 게임의 차량 모델은 원본 페이지 표기상 vicent091036의 Ferrari 458 Italia 모델을 Roadster로 다시 칠한 것이에요. 이 프로젝트에는 쓰지 않았어요.
+> - 원본의 코드, 3D 모델, 폰트, 로고, 상표, 시각 디자인은 가져오지 않았어요. 자세한 범위는 아래 [출처와 저작권](#출처와-저작권)에 정리했어요.
+
+## 프로젝트 소개
+
+### 왜 만들었나
+
+- **REA를 처음 써 본 프로젝트**예요. 리버스 엔지니어링 도구 REA(rea-agents)를 웹 게임에 처음 적용해 보면서, "남이 만든 웹 앱이 어떻게 돌아가는지 뜯어보는 법"을 익히려고 시작했어요.
+- 목표는 복제가 아니라 **학습**이었어요. 원본 번들을 정적 분석해서 물리 구조, 상태 머신, 조작 규칙 같은 **원리**만 문서로 정리하고([ANALYSIS.md](ANALYSIS.md)), 그 원리를 바탕으로 코드와 에셋은 처음부터 다시 만들었어요.
+
+### 어떻게 만들었나
+
+| 단계 | 쓴 기술·도구 | 한 일 |
+|---|---|---|
+| 1. 분석 | REA(`rea analyze-javascript-application`), 내장 브라우저 | 원본 번들 정적 분석과 실행 관찰. 2D 측면 물리, 고정 스텝(1/120초), 흡착 판정, 착지·크래시 규칙을 정리 |
+| 2. 게임 구현 | Three.js, WebAudio, 자체 아케이드 물리, Claude Code | 스턴트 모드를 다른 구현 방식(샘플 테이블 트랙)으로 새로 작성하고, 하이웨이·서킷 모드를 추가 |
+| 3. 3D 에셋 | Blender 5.2 + **Blender MCP**, Python(`bpy`) 스크립트, glTF/Draco | 차량 6종(Vertigo 플릿)과 교통 차 4종을 스크립트로 모델링하고 렌더, GLB로 내보내 게임에 탑재 |
+| 4. 디자인 | Figma MCP, 이미지 생성 레퍼런스 시트 | 화이트 톤 + 포인트 컬러(#D23437) UI, Crosner·Pretendard 타이포, 차량별 속도계 6종 |
+| 5. 사운드 | engine-sim, CC0 녹음, ElevenLabs | 차마다 다른 엔진음, 실제 타이어 드리프트음, 로켓 분사음 |
+| 6. 배포 | Cloudflare Workers + Durable Objects | 정적 게임 파일 배포와 방마다 하나씩 도는 레이스 서버 |
+
+### Blender MCP로 3D 게임 에셋 만들기
+
+- 처음 해 본 것: AI에게 Blender를 직접 조작시키는 작업이었어요. Blender를 켜고 MCP 애드온 서버를 열어 두면, Claude Code가 `bpy` 스크립트를 보내 모델링, 렌더, GLB 내보내기까지 실행해요.
+- 작업 흐름
+  1. 이미지 생성으로 차량별 레퍼런스 시트(측면 기준도, 정면·후면·평면, 턴테이블, 램프·휠·머플러 디테일)를 먼저 만들어요(`design/vehicles/*-v4-source/`).
+  2. 전장, 휠베이스, 타이어 외경 같은 치수를 숫자로 고정하고, 시트에 맞춰 차체를 로프트·서브디비전으로 깎아요(`blender/vertigo_fleet.py`).
+  3. 바퀴는 `wheel_FL/FR/RL/RR`로 분리해서 게임에서 굴러가게 하고, 렌더로 형태를 검수한 뒤 GLB로 내보내요.
+- 겪은 문제와 해결
+  - MCP 연결 끊김: Blender를 다시 켜고 `.blend`를 다시 연 뒤 서버를 재시작했어요.
+  - Blender 5.2에서 새 재질에 기본 노드가 없어 스크립트 오류: 노드를 코드로 직접 만들었어요.
+  - 뷰포트 스크린샷이 검게 나옴: 파일 렌더(`render_viewport_to_path`)로 대신 검수했어요.
+  - 휠하우스 불리언이 깨짐: 불리언 솔버를 MANIFOLD로 바꿨어요.
+- 실차 디자인을 그대로 베끼지 않고, 레퍼런스의 비율·분위기만 참고한 **오리지널 차량**으로 만들었어요.
+
+### 내 취향을 넣은 게이미피케이션
+
+원본은 램프와 점프 두 가지 스턴트뿐이었어요. 여기에 제가 좋아하는 드라이빙 감각을 넣어 모드를 넓혔어요.
+
+| 모드 | 성격 | 넣은 취향 |
+|---|---|---|
+| 램프 / 점프 | 원본과 같은 원리의 스턴트 | 조작감은 원본에 맞추고, 색·차량·UI는 새로 디자인 |
+| 하이웨이 | 끝없는 왕복 6차선 오픈 월드 주행 | 드리프트(E-브레이크), 360도 회전과 역주행, 반대 차선 점프, 대신 큰 사고는 게임 오버 |
+| 서킷 4종 | Ridgeline, Harbor Run, Canyon Flight, Alpine Ring | 코스 지도와 랩 카운트 |
+| 레이스 | 최대 5명 온라인 멀티플레이 | 5km 결승 게이트, 차끼리 실제 충돌 |
+| 차량 뷰어 | 6종 차량 360° 감상 후 선택 | 차마다 다른 엔진음, 속도계 디자인, 부스트 불꽃 |
+
+조작감은 "너무 안 꺾인다", "반응이 답답하다" 같은 체감 피드백을 여러 번 주고받으며 다듬었어요.
+
+### 멀티플레이 서버 상태
+
+> **온라인 멀티(레이스) 모드는 지금 서버를 내려 둔 상태예요.** 배포 사이트에서 Race 탭을 누르면 "Online races are closed for now"가 나와요. 싱글 모드(램프, 점프, 하이웨이, 서킷)는 그대로 플레이할 수 있어요. 로컬에서 `npm start`로 실행하면 레이스도 테스트할 수 있어요. 다시 여는 방법은 아래 [레이스](#레이스-온라인-멀티플레이) 절에 있어요.
+
+## 게임 설명
+
 브라우저에서 하는 3D 스턴트 게임이에요. 흡착 바퀴로 높이 21m의 오버행 램프를 타고 올라가 공중으로 날아오른 뒤, 추진기로 자세를 잡고 바퀴부터 착지하면 돼요.
 
 ## 실행
@@ -147,6 +206,32 @@ npm start
 | `worker/index.js`, `wrangler.toml`, `.assetsignore` | Cloudflare Workers 배포 (정적 에셋 + 방별 Durable Object) |
 | `assets/traffic/*.glb` | 교통 차량 4종 (세단, 크로스오버, 해치백, 밴). 원본은 `vertigo-gt.blend`의 `Traffic` 컬렉션과 `build_traffic.py` |
 
-## 저작권
+## 출처와 저작권
 
-레퍼런스 게임의 **동작 원리와 조작감 수치**만 참고해서 새로 만들었어요(분석 내용은 [ANALYSIS.md](ANALYSIS.md)). 레퍼런스의 코드, 3D 차량 모델, 폰트, 로고, 상표, 이름, 시각 디자인은 쓰지 않았어요. 차량·램프·텍스처·사운드는 모두 코드로 직접 만들었고, 외부 라이브러리는 Three.js(MIT 라이선스)뿐이에요.
+### 원본 레퍼런스
+
+| 항목 | 내용 |
+|---|---|
+| 원본 게임 | Flowing, "Tesla Roadster Game" |
+| 원본 링크 | https://flowing.to/components/roadster |
+| 원본 제작·운영 | Flowing (https://flowing.to). 원본 페이지에는 개인 제작자 이름이 없고, 라이선스 페이지(https://flowing.to/licence)에 자료 제공자가 "Kabarza, Inh. Fateh Khodamoradi"로 적혀 있어요 |
+| 원본 차량 모델 | 원본 페이지 표기상 vicent091036의 Ferrari 458 Italia 모델을 개조한 것. 이 프로젝트에는 쓰지 않았어요 |
+| 분석일 | 2026-10-19 ([ANALYSIS.md](ANALYSIS.md)) |
+
+### 가져온 것과 가져오지 않은 것
+
+- 가져온 것: 원본의 **동작 원리와 조작감 수치**(흡착 주행, 연료, 착지 판정, 2D 측면 물리 구조 등)만 참고했어요.
+- 가져오지 않은 것: 원본의 코드, 3D 차량 모델, 폰트, 로고, 상표, 이름, 시각 디자인, 분석·추적 스크립트.
+- 차량, 램프, 트랙, UI는 이 프로젝트에서 새로 만들었어요. 실존 차량 디자인을 그대로 복제하지 않았어요.
+- 이 저장소는 REA 학습과 포트폴리오용 비상업 프로젝트예요. Tesla, Roadster, Ferrari 등 상표는 각 소유자의 것이고, 이 프로젝트는 해당 회사나 Flowing과 관계가 없어요.
+
+### 사용한 외부 자원
+
+| 자원 | 용도 | 출처·라이선스 |
+|---|---|---|
+| Three.js 0.160.0 | 3D 렌더링 | MIT, jsDelivr CDN |
+| Pretendard | 본문·숫자 폰트 | orioncactus/pretendard, SIL OFL 1.1 |
+| Crosner (Free Version) | 표시용 폰트 | 무료 버전. 공개 배포 시 사용 조건 확인 필요 |
+| engine-sim (AngeTheGreat) | 차량별 엔진음 녹음 | engine-sim으로 시뮬레이션한 소리를 녹음해서 사용 (`tools/engine-sim`) |
+| BigSoundBank #0500 | 타이어 드리프트음 | CC0 |
+| ElevenLabs | 로켓 분사음 생성 | 생성 사운드 |
