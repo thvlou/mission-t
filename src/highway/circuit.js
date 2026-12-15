@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { daylight, finishRoad, woodland } from './daylight.js';
 import { buildStuntScenery } from './stunt-scenery.js';
 
 // A closed race circuit built from assets/tracks/<id>.json (see tools/build-track.mjs), with the
@@ -66,6 +67,14 @@ export function circuitScenery(circuit) {
 class CircuitScenery {
   constructor(c) {
     const C = { ...PALETTE, ...c.data.palette };
+    if (daylight) {
+      const [ground, canopy, gravel] = ({
+        'harbor-run': ['#898b77', '#416459', '#9a9487'],
+        'canyon-flight': ['#b27c53', '#6a713e', '#bb9066'],
+        'alpine-ring': ['#6e8044', '#274e3b', '#918671'],
+      })[c.id] ?? ['#777443', '#445c36', '#958877'];
+      Object.assign(C, { ground, canopy, gravel, asphalt: '#54565a', trunk: '#544332', concrete: '#aba79f' });
+    }
     this.group = new THREE.Group();
     const n = c.n;
     const P = [];
@@ -111,12 +120,13 @@ class CircuitScenery {
     // Road, run-off, kerbs, walls
     const roadMap = canvasTex(512, 1024, (ctx, w, h) => {
       speckle(ctx, w, h, C.asphalt, 9);
+      if (daylight) finishRoad(ctx, w, h, 'lane');
       ctx.fillStyle = C.line;
       ctx.fillRect(w * 0.025, 0, w * 0.018, h);
       ctx.fillRect(w * 0.957, 0, w * 0.018, h);
     });
     roadMap.wrapS = THREE.ClampToEdgeWrapping;
-    ribbon((p) => [[-p.wl, 0.02], [p.wr, 0.02]], new THREE.MeshStandardMaterial({ map: roadMap, roughness: 0.82, color: c.data.version >= 2 ? '#8a9695' : '#ffffff' }));
+    ribbon((p) => [[-p.wl, 0.02], [p.wr, 0.02]], new THREE.MeshStandardMaterial({ map: roadMap, roughness: 0.82, color: !daylight && c.data.version >= 2 ? '#8a9695' : '#ffffff' }));
     const gravel = new THREE.MeshStandardMaterial({ color: C.gravel, roughness: 0.95 });
     ribbon((p) => [[-p.wl - RUNOFF, -0.1], [-p.wl, 0.0]], gravel, { vScale: 1 / 8 });
     ribbon((p) => [[p.wr, 0.0], [p.wr + RUNOFF, -0.1]], gravel, { vScale: 1 / 8 });
@@ -232,7 +242,10 @@ class CircuitScenery {
         pa.setXYZ(i, x, landAt(x, z).h, z);
       }
       g.computeVertexNormals();
-      const map = canvasTex(1024, 1024, (ctx, w, h) => speckle(ctx, w, h, C.ground, 8));
+      const map = canvasTex(1024, 1024, (ctx, w, h) => {
+        speckle(ctx, w, h, C.ground, 8);
+        if (daylight) finishRoad(ctx, w, h, 'grass');
+      });
       map.repeat.set(sx / 18, sz / 18);
       add(g, new THREE.MeshStandardMaterial({ map, roughness: 0.95 }));
     }
@@ -240,7 +253,7 @@ class CircuitScenery {
     // Trees, in clumps, kept clear of the run-off.
     {
       const N = 1800;
-      const canopy = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: C.canopy, roughness: 0.9, flatShading: true }), N);
+      const canopy = new THREE.InstancedMesh(daylight ? woodland() : new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ vertexColors: daylight, color: C.canopy, roughness: .96, flatShading: !daylight }), N);
       const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.12, 0.18, 1, 6), new THREE.MeshStandardMaterial({ color: C.trunk, roughness: 0.9 }), N);
       canopy.castShadow = trunk.castShadow = true;
       let seed = 11;
@@ -256,6 +269,7 @@ class CircuitScenery {
         const s = 2.2 + rand() * 2.6, ht = 2 + rand() * 2.5;
         m.position.set(x, h - 0.5 + ht + s * 0.7, z); m.scale.set(s, s * (1.1 + rand() * 0.5), s); m.rotation.set(rand(), rand() * 6, 0); m.updateMatrix();
         canopy.setMatrixAt(count, m.matrix);
+        if (daylight) canopy.setColorAt(count, new THREE.Color().setHSL(.16 + .04*Math.sin(x), .17, .8 + .12*Math.cos(z)));
         m.position.set(x, h - 0.5 + ht / 2, z); m.scale.set(1, ht, 1); m.rotation.set(0, 0, 0); m.updateMatrix();
         trunk.setMatrixAt(count, m.matrix);
         count++;

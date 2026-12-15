@@ -4,7 +4,24 @@ import * as THREE from 'three';
 // white-hot when it leaves the contact and cooling through orange to red as it falls, bouncing once
 // off the road. Colours run above 1 so the bloom pass gives them a glow; they are saturated enough
 // to read against the pale road and walls.
-const HOT = [5.2, 3.4, 1.5], WARM = [3.6, 1.05, 0.16], COOL = [1.1, 0.24, 0.05];
+const HOT = [5.2, 2.85, .85], WARM = [3.6, .76, .065], COOL = [1.1, .12, .012];
+
+// A rounded incandescent tip, tapered filament and soft halo in one draw.
+function sparkMap() {
+  const w = 128, h = 32, data = new Uint8Array(w*h*4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const u = x/(w-1), v = 2*y/(h-1)-1;
+    const d = v / (.32 + .68*u);
+    const tip = Math.exp(-(((u-.88)/.095)**2 + 7*v*v));
+    const glow = .24*Math.exp(-5*d*d) + .9*Math.exp(-42*d*d);
+    const alpha = Math.min(1, (glow * Math.sqrt(u) + tip*.55) * Math.min(1,(1-u)*12));
+    data.set([255, 178+77*tip, 90+165*tip, 255*alpha], (y*w+x)*4);
+  }
+  const map = new THREE.DataTexture(data,w,h);
+  map.magFilter = map.minFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
 
 export class Sparks {
   constructor(max = 600) {
@@ -12,11 +29,15 @@ export class Sparks {
     this.next = 0;
     this.p = new Float32Array(max * 3);
     this.v = new Float32Array(max * 3);
+    this.follow = new Float32Array(max * 2);
     this.life = new Float32Array(max);
     this.age = new Float32Array(max);
     this.floor = new Float32Array(max);
     this.width = new Float32Array(max);
     const geo = new THREE.BufferGeometry();
+    const uv = new Float32Array(max*8);
+    for (let i=0; i<max; i++) uv.set([1,1,1,0,0,1,0,0],i*8);
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv,2));
     this.pos = new Float32Array(max * 4 * 3);
     this.col = new Float32Array(max * 4 * 4);
     geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
@@ -25,6 +46,7 @@ export class Sparks {
     for (let i = 0; i < max; i++) idx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
     this.mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      map: sparkMap(), blending: THREE.AdditiveBlending, forceSinglePass: true,
       vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
     }));
     this.mesh.frustumCulled = false;
@@ -32,11 +54,13 @@ export class Sparks {
     this.camDir = new THREE.Vector3();
   }
 
-  emit(x, y, z, vx, vy, vz, { life = 0.45, width = 0.035, floor = -1e9 } = {}) {
+  emit(x, y, z, vx, vy, vz, { life = 0.45, width = 0.035, floor = -1e9, carry } = {}) {
     const i = this.next;
     this.next = (i + 1) % this.max;
     this.p.set([x, y, z], i * 3);
     this.v.set([vx, vy, vz], i * 3);
+    this.follow[2*i] = carry?.x ?? 0;
+    this.follow[2*i+1] = carry?.z ?? 0;
     this.life[i] = life;
     this.age[i] = 0;
     this.floor[i] = floor;
@@ -49,12 +73,12 @@ export class Sparks {
     const k = Math.min(1, power / 15);
     for (let j = 0; j < n; j++) {
       const out = 2 + Math.random() * 6 * (0.4 + k);
-      const back = 0.55 + Math.random() * 0.4;
+      const back = 0.24 + Math.random() * 0.58;
       this.emit(at.x, at.y + Math.random() * 0.25, at.z,
         carry.x * back + (at.nx || 0) * out + (Math.random() - 0.5) * 5,
-        1 + Math.random() * 4.5 * (0.5 + k),
+        .35 + Math.random() ** 2 * 4.1 * (.5 + k),
         carry.z * back + (at.nz || 0) * out + (Math.random() - 0.5) * 5,
-        { life: 0.25 + Math.random() * 0.35, width: 0.025 + Math.random() * 0.03, floor });
+        { life: .19 + Math.random() * .32, width: .034 + Math.random() * .035, floor, carry });
     }
   }
 
@@ -95,17 +119,17 @@ export class Sparks {
         V[o + 1] = Math.abs(V[o + 1]) * 0.3;
         V[o] *= 0.6; V[o + 2] *= 0.6;
       }
-      // Streak: from the spark back along its velocity, facing the camera.
-      const vx = V[o], vy = V[o + 1], vz = V[o + 2];
+      // The camera tracks the car. Slow fragments trail in the opposite direction.
+      const vx = V[o] - this.follow[2*i], vy = V[o + 1], vz = V[o + 2] - this.follow[2*i+1];
       const sp = Math.hypot(vx, vy, vz) || 1;
-      const len = Math.min(0.7, Math.max(0.06, sp * 0.022));
+      const len = Math.min(.72, .11 + sp * (.014 + .23*this.width[i]));
       const dx = vx / sp, dy = vy / sp, dz = vz / sp;
       let sx = dy * cd.z - dz * cd.y, sy = dz * cd.x - dx * cd.z, sz = dx * cd.y - dy * cd.x;
       const sl = Math.hypot(sx, sy, sz) || 1;
       const w = this.width[i] * (1 - 0.5 * (this.age[i] / this.life[i]));
       sx *= w / sl; sy *= w / sl; sz *= w / sl;
       const ax = P[o], ay = P[o + 1], az = P[o + 2];
-      const bx = ax - dx * len, by = ay - dy * len, bz = az - dz * len;
+      const bx = ax - dx * len, by = Math.max(this.floor[i],ay - dy * len), bz = az - dz * len;
       pos[q] = ax + sx; pos[q + 1] = ay + sy; pos[q + 2] = az + sz;
       pos[q + 3] = ax - sx; pos[q + 4] = ay - sy; pos[q + 5] = az - sz;
       pos[q + 6] = bx + sx; pos[q + 7] = by + sy; pos[q + 8] = bz + sz;

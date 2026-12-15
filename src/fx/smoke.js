@@ -50,7 +50,7 @@ const fragment = /* glsl */ `
     vec2 q = mat2(c, -s, s, c) * p;
     float n = fbm(q * 1.7 + vSeed * 31.0);
     float r = length(p) + (n - 0.5) * 0.6;
-    float a = smoothstep(1.0, 0.35, r) * vAlpha;
+    float a = (1.0 - smoothstep(0.24, 1.0, r)) * (1.0 - smoothstep(0.68, 1.0, length(p))) * vAlpha;
     if (a < 0.01) discard;
     // a lumpy sphere: lit from above and a little toward the camera, grey underneath
     vec3 N = normalize(vec3(p * 0.85 + (vec2(n) - 0.5) * 0.7, sqrt(max(0.05, 1.0 - dot(p, p)))));

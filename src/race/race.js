@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { HALF_L, HALF_W, RIDE } from '../highway/car.js';
 import { LAYOUT } from '../highway/road.js';
 import { bindVehicleEffects, attachCaliper } from '../vehicle-rig.js';
-import { buildVehicleModel, plantWheels, settleHubs, contactShadow } from '../car-model.js';
+import { buildVehicleModel, plantWheels, settleHubs, contactShadow, placeContact } from '../car-model.js';
 import { loadCircuit } from '../highway/circuit.js';
 import { courseOf } from './courses.js';
 import { ExhaustFlames } from '../fx/exhaust.js';
@@ -401,6 +401,7 @@ export class Race {
     for (const h of o.hubs) o.chassis.remove(h);
     o.model = built.holder;
     o.body.rotation.set(0, 0, 0);
+    o.body.position.y = 0;
     o.body.add(built.holder);
     o.effects = bindVehicleEffects(built.holder);
     o.wheels = plantWheels(o.chassis, built.wheels, (hub, node) => attachCaliper(hub, node, o.effects.calipers));
@@ -530,8 +531,8 @@ export class Race {
       o.mesh.rotation.set(0, yaw, Math.atan(f.slope) + pose.p);
       o.body.rotation.set(pose.l, 0, 0);
       if (o.wheels) settleHubs(o.wheels, o.body, o.radius, o.travel);
-      o.ground.position.y = -RIDE - pose.y + 0.02;
-      o.ground.material.opacity = Math.max(0, Math.min(1, 1 - pose.y / 3));
+      const supported = !!o.model && pose.y >= -.05 && road.surfaceAt?.(pose.s, pose.d, pose.route)?.exists !== false;
+      placeContact(o.ground, RIDE, pose.y, o.mesh.rotation.z, f.slope * Math.cos(pose.o), supported);
       o.effects?.update(pose.steer, pose);
       if (o.flames) {
         o.flames.set(pose.b ? 1 : 0, pose.dk ? 'pop' : 'boost');

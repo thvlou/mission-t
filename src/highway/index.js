@@ -145,8 +145,10 @@ export class HighwayMode {
   // Drive the shared rover model from the highway car.
   poseRover(rover, t) {
     const c = this.car, v = this.view;
+    const height = c.airborne ? v.pos.y - c.groundY - RIDE : 0;
+    const supported = !c.airborne || (height >= 0 && this.road.surfaceAt?.(c.s, c.d, c.route)?.exists !== false);
     rover.pose3d(v.pos, v.yaw, v.pitch, v.lean, v.roll, c.jets, t, c.ebrake || c.wrecked, c.wheelAngle, c.lights,
-      { squat: v.squat, height: Math.max(0, v.pos.y - c.groundY - RIDE) });
+      { squat: v.squat, height, grade: c.grade, supported });
   }
 
   // A jolt from the outside: 'land' (power = landing speed) dips the camera.
@@ -190,6 +192,11 @@ export class HighwayMode {
     } else {
       pos = car.clone().addScaledVector(f, -(6.6 + speed * 0.02 + this.camLag)).add(new THREE.Vector3(0, 2.3 + speed * 0.006 - this.dip, 0));
       look = car.clone().addScaledVector(f, 6).addScaledVector(r, -this.camLead).add(new THREE.Vector3(0, -0.2 - this.dip * 0.5, 0));
+      // Leave space between the rear bumper and the centre gauge on short screens.
+      if (camera.aspect > 1 && window.innerHeight <= 520) {
+        pos.addScaledVector(f, -1.05);
+        look.y -= .38;
+      }
     }
     // Smooth the camera's offset from the car rather than its world position, so it never trails at speed.
     const offPos = pos.sub(car), offLook = look.sub(car);

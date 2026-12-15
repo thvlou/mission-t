@@ -1,3 +1,4 @@
+import { daylight, mountainSky } from './highway/daylight.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -136,7 +137,6 @@ if (composer) {
 }
 const sparkFx = new Sparks();
 let hitStop = 0; // s of frozen physics after a big hit (rendering carries on)
-let grindSound = 0;
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enablePan = false;
 controls.minDistance = 6;
@@ -159,6 +159,7 @@ const forecast = new Forecast();
 scene.add(forecast.group);
 const sound = new Sound();
 const highway = new HighwayMode(scene);
+const setDaylight = daylight ? mountainSky(scene, renderer) : null;
 const race = new Race(highway, rover, {
   onLobby() { clearRun(); updateBest(); raceUi(true); },
   onCountdown() { clearRun(); raceUi(true); },
@@ -240,7 +241,9 @@ const MODES = ['ramp', 'jump', 'highway', 'race'];
 const params = { ...DEFAULTS, ...store.get('params:v2', {}) };
 // A shared room link (?room=CODE) always opens the race.
 const linkRoom = new URLSearchParams(location.search).get('room');
-let modeKey = linkRoom ? 'race' : store.get('mode', 'ramp');
+const mapParam = new URLSearchParams(location.search).get('map');
+const linkedMap = !linkRoom && Object.hasOwn(COURSES, mapParam) ? mapParam : null;
+let modeKey = linkRoom ? 'race' : linkedMap ? 'highway' : store.get('mode', 'highway');
 if (!MODES.includes(modeKey)) modeKey = 'ramp';
 const track = new Track(TRACK.pieces, TRACK.origin);
 const world = buildWorld(track);
@@ -341,6 +344,7 @@ function loadLevel(key) {
 
 function setPaused(on) {
   paused = on;
+  sound.setPaused(on);
   $('pauseBtn').setAttribute('aria-pressed', String(on));
   $('pauseBtn').textContent = on ? 'Resume' : 'Pause';
   $('paused').hidden = !on;
@@ -417,7 +421,10 @@ $('againBtn').addEventListener('click', (e) => { restart(); e.currentTarget.blur
 for (const type of ['pointerdown', 'keydown', 'touchend']) {
   window.addEventListener(type, () => { sound.start(); race.touch(); }, { capture: true });
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) sound.start(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) sound.start();
+  sound.syncVolume();
+});
 $('muteBtn').addEventListener('click', (e) => {
   const muted = sound.toggle();
   e.currentTarget.setAttribute('aria-pressed', String(muted));
@@ -481,14 +488,16 @@ function setHint(html, sub = '') {
   $('sub').textContent = sub;
 }
 
+const touchLayout = matchMedia('(pointer: coarse), (max-width: 600px), (max-height: 520px)');
 function hints() {
-  const touch = matchMedia('(pointer: coarse)').matches;
+  const touch = touchLayout.matches;
   // Keyboard players see keys; touch players see the on-screen button names.
   const key = (k, button) => (touch ? `<b>${button}</b>` : `<kbd>${k}</kbd>`);
   const up = key('↑', '▲'), lift = key('Space', 'LIFT'), boost = key('E', 'BOOST');
   const drift = key('Shift', 'DRIFT');
   const turn = touch ? '<b>⟲ ⟳</b>' : '<kbd>←</kbd><kbd>→</kbd>';
   const cam = touch ? 'Drag to orbit · pinch to zoom' : 'Drag to orbit · scroll to zoom · double-click to reset · C camera · M mode';
+  if (paused && touch) return ['Tap ▶ to resume', ''];
   if (paused) return ['Paused — press <kbd>P</kbd> or any drive key to resume', ''];
   if (isRace()) {
     const p = race.phase;
@@ -512,15 +521,19 @@ function hints() {
         ? ['Ready · waiting for the host to start', 'Press <kbd>Enter</kbd> to cancel']
         : [`Press <kbd>Enter</kbd> when you're ready`, `${km} · cars collide · no traffic`];
     }
-    if (p === 'countdown') return [`${turn} steer · ${drift} drift · ${boost} boost · ${lift} hop`, ''];
+    if (p === 'countdown') return [`${turn} steer · ${drift}${touch ? "" : " drift"} · ${boost}${touch ? "" : " boost"} · ${lift} hop`, ''];
     return ['', ''];
   }
   if (isHighway()) {
     const c = highway.car;
     const hwCam = touch ? '' : `C camera · M mode · N map · R ${onCircuit() ? 'restart' : 'new road'}`;
     if (c.wrecked) return ['', ''];
-    if (!c.started) return [`Hold ${up} to drive · ${turn} steer · ${drift} drift · ${boost} boost · ${lift} hop`, hwCam];
-    if (c.distance < 600) return [`${drift} drift · ${boost} boost · ${lift} hop over traffic — or over the median`, 'A hard crash ends the run'];
+    if (!c.started) return [`Hold ${up} to drive · ${turn} steer · ${drift}${touch ? "" : " drift"} · ${boost}${touch ? "" : " boost"} · ${lift} hop`, hwCam];
+    if (onCircuit()) {
+      if (c.distance >= 300 || !highway.road?.data?.gaps?.length) return ['', ''];
+      return [`${boost}${touch ? "" : " boost"} on approach · ${lift} jump at the ramp`, 'Hold to glide across the gap'];
+    }
+    if (c.distance < 600) return [`${drift}${touch ? "" : " drift"} · ${boost}${touch ? "" : " boost"} · ${lift} hop over traffic — or over the median`, 'A hard crash ends the run'];
     return ['', ''];
   }
   if (sim.state === 'ready') {
@@ -537,7 +550,7 @@ function hints() {
   }
   if (sim.state === 'air') {
     if (sim.brakeCue) return [`<span class="cue">${lift} now — brake the fall</span>`, ''];
-    return [`${turn} rotate · ${lift} lift · ${boost} boost — land wheels first`, 'The dashed line is your current fall path'];
+    return [`${turn} rotate · ${lift}${touch ? "" : " lift"} · ${boost}${touch ? "" : " boost"} — land wheels first`, 'The dashed line is your current fall path'];
   }
   return ['', ''];
 }
@@ -824,7 +837,7 @@ let bestSavedAt = 0;
 // counting). N or the Map chip cycles them; the choice is remembered. Best distance is the endless
 // road's record only.
 const MAPS = Object.values(COURSES).map((c) => ({ id: c.id, name: c.track ? c.name : 'Highway', track: c.track || null }));
-let mapIndex = Math.max(0, MAPS.findIndex((m) => m.id === store.get('highway:map', 'highway')));
+let mapIndex = Math.max(0, MAPS.findIndex((m) => m.id === (linkedMap ?? store.get('highway:map', 'highway'))));
 let mapToken = 0;
 const onCircuit = () => modeKey === 'highway' && !!MAPS[mapIndex].track;
 function resetHighway() {
@@ -837,6 +850,9 @@ function resetHighway() {
   }).catch((err) => console.warn('Map failed to load', err));
 }
 function updateMapChip() {
+  const showDay = daylight && modeKey === 'highway';
+  document.body.classList.toggle('daylight', showDay);
+  setDaylight?.(showDay);
   $('mapBtn').hidden = modeKey !== 'highway';
   $('mapName').textContent = MAPS[mapIndex].name;
 }
@@ -845,6 +861,11 @@ function nextMap() {
   saveHighwayBest();
   mapIndex = (mapIndex + 1) % MAPS.length;
   store.set('highway:map', MAPS[mapIndex].id);
+  if (linkedMap) {
+    const url = new URL(location.href);
+    url.searchParams.set('map', MAPS[mapIndex].id);
+    history.replaceState(null, '', url);
+  }
   updateMapChip();
   restart();
 }
@@ -865,29 +886,26 @@ function handleHighwayEvents() {
       updateBest();
     } else if (e.type === 'hit' || e.type === 'bump') {
       // Metal on metal: a thump, sparks where the cars touched and a jolt through the camera.
-      sound.hit(Math.min(1, 0.3 + e.power / 20), 800);
+      sound.impact(e.power, 0, false);
       if (e.x !== undefined) sparks(e, Math.min(48, 10 + e.power * 2.5), c, e.power);
       highway.shake = Math.max(highway.shake, Math.min(0.85, e.power / 16));
       if (e.power > 8) hitStop = Math.max(hitStop, 0.04);
     } else if (e.type === 'wall') {
       // Into a wall or rail: a bang, a fan of sparks off the corner that hit, a jolt and, for a
       // big one, a heartbeat of frozen time.
-      sound.hit(Math.min(1, 0.3 + e.power / 18), 900);
+      sound.impact(e.power, e.side);
       sparks(e, Math.min(70, 14 + e.power * 4), c, e.power);
       highway.shake = Math.max(highway.shake, Math.min(0.9, e.power / 14));
       if (e.power > 6) hitStop = Math.max(hitStop, 0.04 + Math.min(0.04, e.power * 0.002));
     } else if (e.type === 'grind') {
       // Leaning on the wall at speed: a steady stream of sparks and a rasp.
       sparks(e, 2, c, 4);
-      if (elapsed - grindSound > 0.12) {
-        grindSound = elapsed;
-        sound.hit(0.16, 2400);
-      }
+      sound.scrape(e.power, e.side);
     } else if (e.type === 'land') {
-      sound.hit(Math.min(0.6, e.power / 12), 260);
+      sound.shot('land', Math.min(.75, e.power / 15), 1.1 - Math.min(.35, e.power / 60));
       highway.kick('land', e.power);
     } else if (e.type === 'hop') {
-      sound.hit(0.3, 400);
+      if (!e.lift) sound.shot('land', .15, 1.4);
       if (e.lift && !c.wrecked) liftBlast(c);
     } else if (e.type === 'wreck') {
       const p = { x: c.pos.x, y: c.pos.y - 0.2, z: c.pos.z };
@@ -897,8 +915,8 @@ function handleHighwayEvents() {
       burst3(p, 40, { life: 1.6, size: 0.22, color: [0.16, 0.17, 0.19], drag: 0.6, gravity: 12, floor }, 12, 7, carry);
       burst3(p, 45, { life: 2.2, size: 2.4, color: [0.55, 0.54, 0.52], drag: 1.8, floor }, 6, 3, carry);
       highway.shake = 1;
-      sound.hit(1, 900);
-      sound.hit(0.9, 180);
+      sound.impact(24, 0, false);
+      sound.shot('impact2', .42, .58, 0, .09);
     }
   }
   c.events.length = 0;
@@ -952,7 +970,7 @@ function emitJets(dt) {
 // stays where it was made and rolls out over the road.
 const jetDir = new THREE.Vector3();
 const pipeMouths = [];
-const LIFT_PUFFS = 55;   // per second per pod
+const LIFT_PUFFS = 38;   // per second per pod
 let liftCarry = 0;
 function emitHighwayJets(dt) {
   const c = highway.car;
@@ -990,13 +1008,14 @@ function emitHighwayJets(dt) {
   }
   if (j.lift) {
     liftCarry += dt * LIFT_PUFFS;
+    const flow = Math.min(1, c.speed / 22);
     for (; liftCarry >= 1; liftCarry--) {
       for (const pod of rover.nozzles.lift) {
         pod.getWorldPosition(tmp);
         // leaves the pod with most of the car's speed and a hard downward blast, then the air stops it
         smoke.emit(tmp.x, tmp.y - 0.15, tmp.z,
           c.vx * 0.82 + (Math.random() - 0.5) * 1.6, -9 - Math.random() * 3, c.vz * 0.82 + (Math.random() - 0.5) * 1.6,
-          { life: 1.7, size: [0.45, 2.8], alpha: 0.88, drag: 2.4, floor: c.groundY });
+          { life: .81 + .45 * flow, size: [.34, 1.46 + .74 * flow], alpha: .29 + .23 * flow, drag: 2.4, floor: c.groundY });
       }
     }
   } else {
@@ -1006,7 +1025,8 @@ function emitHighwayJets(dt) {
 
 // The hop off the road: the lift pods fire into the tarmac and a ring of smoke rolls out under the car.
 function liftBlast(c) {
-  smoke.blast(c.pos.x, c.groundY, c.pos.z, 26, { x: c.vx, z: c.vz });
+  smoke.blast(c.pos.x, c.groundY, c.pos.z, 21, { x: c.vx, z: c.vz },
+    { life: 1.25, size: [.62, 2.55], alpha: .47 });
 }
 
 function updateCamera(dt) {
@@ -1106,8 +1126,8 @@ function tick(dt) {
     updateGauges(dt);
     const [h, sub] = hints();
     setHint(h, sub);
-    sound.update(highway.soundState, controlsIn.throttle);
-    sound.skid(paused ? 0 : highway.skidLevel, highway.car.speed);
+    sound.update(highway.soundState, highway.car.wrecked ? 0 : hwIn.throttle);
+    sound.skid(highway.skidLevel, highway.car);
     sparkFx.update(paused ? 0 : dt, camera);
     fxView();
     draw(dt);

@@ -23,7 +23,8 @@ export function bindVehicleEffects(model) {
     if (!o.material) return;
     const replace = material => {
       const kind = /^CenterBrakeLamp/.test(material.name) ? 'center'
-        : /^BrakeLamp|^TailLamp/.test(material.name) ? 'brake'
+        : /^TailLamp running/.test(material.name) ? 'running'
+        : /^(BrakeLamp|TailLamp)/.test(material.name) ? 'brake'
         : /^ReverseLamp/.test(material.name) ? 'reverse' : null;
       if (!kind) return material;
       if (!copies.has(material)) {
@@ -43,7 +44,8 @@ export function bindVehicleEffects(model) {
       for (const lamp of lamps) {
         lamp.material.emissiveIntensity = lamp.kind === 'center' ? (state.brake ? 7 : 0)
           : lamp.kind === 'reverse' ? (state.reverse ? 3 : 0)
-          : state.brake ? 6 : 0.25;
+          : lamp.kind === 'running' ? 0.88
+          : state.brake ? 6 : 0.17;
         lamp.material.emissive.set(lamp.kind === 'reverse' ? '#e6f2ff' : '#ff0714');
       }
     },

@@ -1,3 +1,4 @@
+import { daylight, finishRoad, woodland } from './daylight.js';
 import * as THREE from 'three';
 import { LAYOUT, rng } from './road.js';
 
@@ -63,7 +64,7 @@ function speckle(ctx, w, h, base, amount) {
 function roadTexture() {
   const width = LAYOUT.roadR - LAYOUT.roadL;
   const t = canvasTex(1024, 2048, (ctx, w, h) => {
-    speckle(ctx, w, h, '#a8a6a1', 9);
+    speckle(ctx, w, h, daylight ? '#54565a' : '#a8a6a1', 9);
     const px = (d) => ((d - LAYOUT.roadL) / width) * w;
     const line = (d, wide = 0.15) => ctx.fillRect(px(d) - (wide / width) * w / 2, 0, (wide / width) * w, h);
     ctx.fillStyle = 'rgba(255,255,255,0.12)';
@@ -77,6 +78,7 @@ function roadTexture() {
       for (const v0 of [0, 0.5]) ctx.fillRect(px(d) - (0.15 / width) * w / 2, v0 * h, (0.15 / width) * w, h * (3 / 24));
     }
   });
+  if (daylight) finishRoad(t.image.getContext('2d'),1024,2048,'road');
   t.wrapS = THREE.ClampToEdgeWrapping;
   return t;
 }
@@ -84,10 +86,11 @@ function roadTexture() {
 // Plain asphalt with an edge line on both sides, for slip roads and the overpass.
 function laneTexture() {
   return canvasTex(256, 1024, (ctx, w, h) => {
-    speckle(ctx, w, h, '#a8a6a1', 9);
+    speckle(ctx, w, h, daylight ? '#54565a' : '#a8a6a1', 9);
     ctx.fillStyle = '#fbfbf9';
     ctx.fillRect(w * 0.05, 0, w * 0.025, h);
     ctx.fillRect(w * 0.925, 0, w * 0.025, h);
+    if(daylight) finishRoad(ctx,w,h,'lane');
   });
 }
 
@@ -113,19 +116,26 @@ function chevronTexture(dir) {
 }
 
 function materials() {
-  const groundMap = canvasTex(1024, 1024, (ctx, w, h) => speckle(ctx, w, h, '#e6e3dc', 8));
+  const groundMap = canvasTex(1024, 1024, (ctx, w, h) => {
+    speckle(ctx,w,h,daylight?'#777443':'#e6e3dc',8);
+    if(daylight) finishRoad(ctx,w,h,'grass');
+  });
+  const cement=daylight?canvasTex(256,512,(ctx,w,h)=>{
+    speckle(ctx,w,h,'#aba79f',9);
+    finishRoad(ctx,w,h,'wall');
+  }):null;
   return {
     road: new THREE.MeshStandardMaterial({ map: roadTexture(), roughness: 0.82 }),
     lane: new THREE.MeshStandardMaterial({ map: laneTexture(), roughness: 0.82 }),
-    wall: new THREE.MeshStandardMaterial({ color: '#e4e1db', roughness: 0.7, side: THREE.DoubleSide }),
+    wall: new THREE.MeshStandardMaterial({ map: cement, color: daylight ? '#ffffff' : '#e4e1db', roughness: 0.7, side: THREE.DoubleSide }),
     chevL: new THREE.MeshStandardMaterial({ map: chevronTexture(-1), roughness: 0.5 }),
     chevR: new THREE.MeshStandardMaterial({ map: chevronTexture(1), roughness: 0.5 }),
     ground: new THREE.MeshStandardMaterial({ map: groundMap, roughness: 0.95 }),
-    gravel: new THREE.MeshStandardMaterial({ color: '#d6d2ca', roughness: 0.95 }),
-    concrete: new THREE.MeshStandardMaterial({ color: '#e4e1db', roughness: 0.7 }),
+    gravel: new THREE.MeshStandardMaterial({ color: daylight ? '#766c5e' : '#d6d2ca', roughness: 0.95 }),
+    concrete: new THREE.MeshStandardMaterial({ map: cement, color: daylight ? '#ffffff' : '#e4e1db', roughness: 0.7 }),
     steel: new THREE.MeshStandardMaterial({ color: '#b6b9bd', roughness: 0.32, metalness: 0.75, side: THREE.DoubleSide }),
-    canopy: new THREE.MeshStandardMaterial({ color: '#d4d7c9', roughness: 0.9, flatShading: true }),
-    trunk: new THREE.MeshStandardMaterial({ color: '#b5ad9f', roughness: 0.9 }),
+    canopy: new THREE.MeshStandardMaterial({ vertexColors: daylight, color: daylight ? '#ffffff' : '#d4d7c9', roughness: 0.96, flatShading: !daylight }),
+    trunk: new THREE.MeshStandardMaterial({ color: daylight ? '#544332' : '#b5ad9f', roughness: 0.9 }),
     lampHead: new THREE.MeshStandardMaterial({ color: '#f6f5f2', emissive: '#ffffff', emissiveIntensity: 0.25 }),
     signFrame: new THREE.MeshStandardMaterial({ color: '#9fa3a8', roughness: 0.35, metalness: 0.7 }),
   };
@@ -136,7 +146,7 @@ const GEO = {
   pole: new THREE.CylinderGeometry(0.09, 0.14, 10, 10),
   arm: new THREE.BoxGeometry(0.1, 0.1, 4.6),
   head: new THREE.BoxGeometry(0.75, 0.12, 0.3),
-  canopy: new THREE.IcosahedronGeometry(1, 0),
+  canopy: daylight ? woodland() : new THREE.IcosahedronGeometry(1, 0),
   board: new THREE.PlaneGeometry(0.9, 0.9),
   trunk: new THREE.CylinderGeometry(0.12, 0.18, 1, 6),
 };
@@ -333,14 +343,14 @@ export class Scenery {
     // Trees scattered on both verges
     const rand = rng(this.seed * 7919 + index * 104729);
     const trees = [];
-    for (let k = 0; k < 44; k++) {
+    for (let k = 0; k < (daylight ? 105 : 44); k++) {
       const s = s0 + rand() * CHUNK;
       const sideR = k % 2 === 0;
       const d = sideR ? 15 + rand() * 95 : -(30 + rand() * 95);
       if (nearBridge(s, INTERCHANGE_CLEAR) && Math.abs(d) < 115) continue;
       trees.push({ m: road.frame(s), s, d, r: 1.1 + rand() * 1.1, h: 1.6 + rand() * 1.2, yaw: rand() * 6.28 });
     }
-    const canopies = new THREE.InstancedMesh(GEO.canopy, M.canopy, trees.length);
+    const canopies = new THREE.InstancedMesh(GEO.canopy, M.canopy, trees.length * (daylight ? 5 : 1));
     const trunks = new THREE.InstancedMesh(GEO.trunk, M.trunk, trees.length);
     trees.forEach((t, i) => {
       const x = t.m.x + t.m.rx * t.d, z = t.m.z + t.m.rz * t.d;
@@ -350,6 +360,19 @@ export class Scenery {
       dummy.scale.set(t.r, t.r * 1.25, t.r);
       dummy.updateMatrix();
       canopies.setMatrixAt(i, dummy.matrix);
+      if (daylight) {
+        const tint = new THREE.Color(['#47592d','#344b32','#637039','#33482b'][i%4]);
+        canopies.setColorAt(i, tint);
+        for (let j = 1; j <= 4; j++) {
+          const a = t.yaw + j * 1.57, radius = t.r * (.55 + .16 * Math.sin(a*5));
+          dummy.position.set(x + t.r*.61*Math.cos(a), ground + t.h + t.r*(.6+.39*Math.cos(3*a)), z + t.r*.61*Math.sin(a));
+          dummy.rotation.y = a;
+          dummy.scale.set(radius, radius*(1.09+.24*Math.sin(3*a)), radius);
+          dummy.updateMatrix();
+          canopies.setMatrixAt(i + j*trees.length, dummy.matrix);
+          canopies.setColorAt(i + j*trees.length, tint.clone().multiplyScalar(.9+.24*Math.sin(a)));
+        }
+      }
       dummy.position.set(x, ground + t.h / 2, z);
       dummy.scale.set(1, t.h, 1);
       dummy.updateMatrix();

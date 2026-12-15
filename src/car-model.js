@@ -25,7 +25,7 @@ const scenes = new Map(); // url → Promise<scene>, so five players on one car 
 
 function sceneFor(url) {
   if (!scenes.has(url)) {
-    const p = loader.loadAsync(url).then((gltf) => finishMaterials(gltf.scene));
+    const p = loader.loadAsync(url).then((gltf) => finishMaterials(gltf.scene, url.startsWith('assets/vehicles/vertigo-')));
     p.catch(() => scenes.delete(url));
     scenes.set(url, p);
   }
@@ -39,9 +39,9 @@ export function preloadVehicle(id) {
 
 // A fresh, scaled copy of a registry car: { holder, wheels, opts }. Materials are shared between
 // copies; vehicle-rig clones the lamp materials it animates.
-export async function buildVehicleModel(id) {
+export async function buildVehicleModel(id, { modelUrl } = {}) {
   const vehicle = getVehicle(id);
-  const model = (await sceneFor(vehicle.url)).clone(true);
+  const model = (await sceneFor(modelUrl ?? vehicle.url)).clone(true);
   model.rotation.y = CAR_MODEL.rotationY;
   model.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(model);
@@ -62,7 +62,12 @@ export async function buildVehicleModel(id) {
     if (CAR_MODEL.wheelPattern.test(o.name) && !wheels.some((w) => isAncestor(w, o))) wheels.push(o);
   });
   const exhausts = fitExhausts(holder, vehicle);
-  return { holder, wheels, vehicle, exhausts, opts: { ...CAR_MODEL, wheelRadius: vehicle.wheelRadius, travel: vehicle.travel ?? 0.02 } };
+  // Fleet 04 pivots sit on the axle in model space. Include the game length scale.
+  const newShell = model.getObjectByName('Shell_' + vehicle.name.toLowerCase());
+  const wheelRadius = newShell && wheels[0]?.parent === model
+    ? (wheels[0].position.y - box.min.y) * scale
+    : vehicle.wheelRadius;
+  return { holder, wheels, vehicle, exhausts, opts: { ...CAR_MODEL, wheelRadius, travel: vehicle.travel ?? 0.02 } };
 }
 
 // ---------- materials ----------
@@ -89,7 +94,7 @@ function flakes() {
   return flakeMap;
 }
 
-function finishMaterials(scene) {
+function finishMaterials(scene, studio) {
   const done = new Set();
   scene.traverse((o) => {
     if (!o.isMesh) return;
@@ -97,7 +102,11 @@ function finishMaterials(scene) {
     for (const m of [].concat(o.material)) {
       if (done.has(m)) continue;
       done.add(m);
-      tune(m, hasUv);
+      if (studio) {
+        // Keep authored paint, glazing and LED output. The rig drives brake and reverse.
+        if (/paint/i.test(m.name)) m.envMapIntensity = 1.08;
+        if (/glass/i.test(m.name) && !/lamp/i.test(m.name)) m.depthWrite = false;
+      } else tune(m, hasUv);
     }
   });
   return scene;
@@ -218,19 +227,24 @@ export function plantWheels(chassis, wheels, onHub) {
   });
 }
 
-// Suspension travel for planted wheels: a hub stays on the road until the body above its tyre has
-// come down by `travel` (the gap between tyre top and wheel arch), then moves down with the body,
-// so a leaning or diving body never closes on its tyres. The body must pivot about the chassis'
-// origin (both are children of the same group); call it each frame after posing the body.
+// Limit compression on the sprung body, never by pushing a tyre through the road.
 const tyreTop = new THREE.Vector3();
 export function settleHubs(wheels, body, radius, travel) {
+  let compression = 0;
   for (const w of wheels) {
     tyreTop.set(w.seat.x, w.seat.y + radius, w.seat.z);
     const restY = tyreTop.y;
-    const drop = restY - tyreTop.applyQuaternion(body.quaternion).y;
-    w.hub.position.y = w.seat.y - Math.max(0, drop - travel);
+    compression = Math.max(compression, restY - tyreTop.applyQuaternion(body.quaternion).y);
   }
+  // Progressive bump stop. Allow a little body rise under combined roll and pitch.
+  const soft = travel * .75;
+  const limit = travel + .016;
+  const deflection = compression <= soft ? compression :
+    soft + (limit - soft) * Math.tanh((compression - soft) / (limit - soft));
+  if (compression > soft) body.quaternion.slerp(identity, 1 - deflection / compression);
+  body.position.y = Math.max(0, deflection - travel);
 }
+const identity = new THREE.Quaternion();
 
 // A soft contact shadow under a car: grounds it on the road whatever the sun's angle. The plane
 // lies flat in its parent's frame; scale it to the car's footprint.
@@ -256,8 +270,24 @@ export function contactShadow(length = 4.7, width = 1.95) {
   );
   mesh.geometry.rotateX(-Math.PI / 2);
   mesh.scale.set(length + 0.5, 1, width + 0.55);
+  mesh.userData.footprint = mesh.scale.clone();
   mesh.renderOrder = 1;
   return mesh;
+}
+
+// Only the soft tyre/body contact darkening fades. The sun still projects the car
+// onto the actual road, bridge or terrain during flight.
+export function placeContact(ground, ride, clearance, pitch, grade, supported) {
+  const h = Math.max(0, clearance);
+  ground.visible = supported && h < .85;
+  if (!ground.visible) return;
+  const drop = ride + clearance - .028;
+  // Undo chassis pitch before moving straight down in world space.
+  ground.position.set(-Math.sin(pitch) * drop, -Math.cos(pitch) * drop, 0);
+  ground.rotation.z = Math.atan(grade) - pitch;
+  const fade = 1 - h / .85;
+  ground.material.opacity = .86 * fade * fade;
+  ground.scale.copy(ground.userData.footprint).multiplyScalar(1 + .27*h);
 }
 
 function isAncestor(a, b) {

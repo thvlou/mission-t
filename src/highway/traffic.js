@@ -5,8 +5,7 @@ import { LAYOUT } from './road.js';
 
 const DRACO_PATH = 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/gltf/';
 const KINDS = ['sedan', 'crossover', 'hatch', 'van'];
-// Mostly whites and greys like the rest of the site, with the occasional primary red.
-const PALETTE = ['#ecebe8', '#ecebe8', '#dcdbd7', '#c2c1bd', '#8e9196', '#2b2d31', '#2b2d31', '#a59a8c', '#d23437'];
+const PALETTE = ['#e9e6df', '#c2cad0', '#82919b', '#495e76', '#384b47', '#252932', '#6b727a', '#ab9784', '#972335'];
 const AHEAD = 1150;
 const BEHIND = 230;
 const COUNT = { 1: 22, [-1]: 14 };
@@ -39,7 +38,16 @@ export class Traffic {
     this.templates = loaded.map((gltf, i) => {
       const scene = gltf.scene;
       scene.traverse((o) => {
-        if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
+        if (!o.isMesh) return;
+        o.castShadow = o.receiveShadow = true;
+        const m = o.material;
+        if (m.name === 'Glass') {
+          m.color.set('#172637'); m.roughness = .15; m.envMapIntensity = 1.18;
+        } else if (m.name === 'TrafficRim') {
+          m.roughness = .23; m.color.set('#a7afb8');
+        } else if (m.name === 'TailLamp') {
+          m.color.set('#97091c'); m.emissive.set('#ff1723'); m.emissiveIntensity = .37;
+        }
       });
       // Collision size comes from the body shell only; lamp strips and wheels can poke out.
       const box = new THREE.Box3();
@@ -71,6 +79,9 @@ export class Traffic {
     if (!this.paints.has(key)) {
       const m = base.clone();
       m.color.set(hex);
+      m.metalness = .42;
+      m.roughness = .235;
+      m.envMapIntensity = 1.12;
       this.paints.set(key, m);
     }
     return this.paints.get(key);
@@ -83,15 +94,24 @@ export class Traffic {
   makeCar(dir, lane, s) {
     const t = this.templates[Math.floor(Math.random() * this.templates.length)];
     const mesh = t.scene.clone(true);
+    const tails = [];
     const hex = PALETTE[Math.floor(Math.random() * PALETTE.length)];
     mesh.traverse((o) => {
       if (o.isMesh && o.material?.name?.startsWith('TrafficPaint')) o.material = this.paint(o.material, hex);
+      if (o.isMesh && o.material.name === 'TailLamp') {
+        const running = o.material;
+        const brake = t.brake ??= running.clone();
+        brake.emissiveIntensity = 2.6;
+        tails.push({ node: o, running, brake });
+      }
     });
     mesh.rotation.order = 'YZX';
     this.group.add(mesh);
     // Left lanes run faster, right lanes slower.
     const v0 = dir > 0 ? [34, 30, 26][lane] + Math.random() * 3 : 27 + Math.random() * 8;
     const car = { mesh, kind: t.kind, dir, lane, d: this.lanes(dir)[lane], s, v: v0 * 0.9, v0, hl: t.len / 2, hw: t.wid / 2, len: t.len, hgt: t.hgt, change: null, cool: 2 + Math.random() * 4, x: 0, z: 0, yaw: 0, rel: 0, wrecked: false };
+    car.tails = tails;
+    car.brakeTime = 0;
     this.cars.push(car);
     this.pose(car);
     return car;
@@ -136,6 +156,7 @@ export class Traffic {
         car.d = d;
         car.s = s;
         car.change = null;
+        car.brakeTime = 0;
         car.v = car.v0 * 0.95;
         return;
       }
@@ -177,6 +198,7 @@ export class Traffic {
       const sStar = IDM.s0 + car.v * IDM.T + (car.v * dv) / (2 * Math.sqrt(IDM.a * IDM.b));
       let acc = IDM.a * (1 - (car.v / car.v0) ** 4 - (gap === Infinity ? 0 : (Math.max(0, sStar) / Math.max(0.5, gap)) ** 2));
       acc = Math.max(-9, acc);
+      car.brakeTime = acc < -1.2 ? .22 : Math.max(0, car.brakeTime - dt);
       car.v = Math.max(0, car.v + acc * dt);
       car.s += car.dir * car.v * dt;
 
@@ -221,6 +243,7 @@ export class Traffic {
   }
 
   pose(car) {
+    for (const light of car.tails) light.node.material = car.brakeTime > 0 && !car.wrecked ? light.brake : light.running;
     const f = this.road.frame(car.s);
     car.x = f.x + f.rx * car.d;
     car.z = f.z + f.rz * car.d;

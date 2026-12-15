@@ -1,0 +1,58 @@
+<!doctype html><meta charset="utf-8"><title>Mission T · Drive audio</title>
+<style>body{font:17px/1.6 system-ui;padding:4vw;background:#15181d;color:white} button{padding:12px 24px;border:0;border-radius:8px}</style>
+<h1>Mission T · Drive audio</h1>
+<button>Run audio checks</button><pre></pre>
+<script type="module">
+import { Sound } from '../src/audio.js';
+const button=document.querySelector('button'), out=document.querySelector('pre');
+const assert=(ok,msg)=>{if(!ok)throw new Error(msg)};
+const log=msg=>out.textContent+=msg+'\n';
+button.onclick=async()=>{
+  button.disabled=true;
+  const s=new Sound();
+  try {
+    s.setVehicle('vertigo-arc');s.start();
+    const c=s.ctx;
+    const meter=c.createAnalyser();
+    s.out.connect(meter);
+    const data=new Float32Array(meter.fftSize);
+    const sample=async(ms=190)=>{
+      await new Promise(resolve=>setTimeout(resolve,ms));
+      meter.getFloatTimeDomainData(data);
+      return Math.sqrt(data.reduce((a,x)=>a+x*x,0)/data.length);
+    };
+    await s.ready;
+    assert(s.beds.size===6 && s.shots.size===8,'incomplete bank');
+    log('PASS  6 loops + 8 one-shots');
+    const step=(jets={},speed=23)=>s.update({vx:speed,vy:0,state:'track',jets},1);
+    for(const id of ['arc','apex','grand','terra','gt','r']){
+      s.setVehicle('vertigo-'+id);
+      for(let i=0;i<100&&!s.current;i++)await new Promise(r=>setTimeout(r,50));
+      assert(s.current?.id==='vertigo-'+id,id);
+      step();await sample(70);step();
+      const rms=await sample();
+      assert(rms>.012&&rms<.65,id+' level '+rms);
+      log('PASS  '+id+' RMS '+rms.toFixed(3));
+    }
+    step({boost:true,lift:true});
+    await sample();
+    assert(s.beds.get('boost').gain.value>.2 && s.beds.get('lift').gain.value>.2,'combined jets');
+    step({lift:true});
+    await sample(420);
+    assert(s.beds.get('boost').gain.value<.04 && s.beds.get('lift').gain.value>.2,'lift only');
+    s.skid(1,{speed:30,vlat:-12});
+    s.impact(15,-1);s.scrape(21,-1);step();
+    await sample();
+    assert(s.beds.get('drift').gain.value>.25 && s.beds.get('scrape').gain.value>.1,'slide');
+    s.skid(0,{speed:30,vlat:5,airborne:true});step();
+    await sample(400);
+    assert(s.beds.get('drift').gain.value<.01 && s.beds.get('scrape').gain.value<.01,'release');
+    log('PASS  independent thrust, drift, contact and release');
+    s.setPaused(true);assert(await sample()<.001,'pause');
+    s.setPaused(false);assert(await sample()>.01,'resume');
+    s.toggle();assert(await sample()<.001,'mute');
+    log('PASS  pause, resume and mute');
+    document.title='PASS · Drive audio';
+  }catch(e){log('FAIL '+e.stack)}finally{await s.ctx?.close();button.disabled=false}
+};
+</script>

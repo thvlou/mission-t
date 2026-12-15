@@ -364,7 +364,8 @@ export class HighwayCar {
           const dd = (px * fr.rx + pz * fr.rz) * side;
           if (dd > deepest) { deepest = dd; cx = px; cz = pz; }
         }
-        const contact = { x: cx, y: this.pos.y - 0.3, z: cz, nx: -fr.rx * side, nz: -fr.rz * side };
+        const contact = { x: cx, y: this.pos.y - 0.3, z: cz, nx: -fr.rx * side, nz: -fr.rz * side,
+          side: side * (fr.rx * ax.rx + fr.rz * ax.rz) };
         if (impact) this.events.push({ type: 'wall', power: Math.abs(vn), ...contact });
         else if (tan * keep > 5) this.events.push({ type: 'grind', power: tan * keep, ...contact });
       } else if (!bounce && vn * side > 0) {

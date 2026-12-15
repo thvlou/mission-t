@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { bindVehicleEffects, attachCaliper } from './vehicle-rig.js';
 import { stuntLightState } from './vehicle-controls.js';
-import { plantWheels, settleHubs, contactShadow } from './car-model.js';
+import { plantWheels, settleHubs, contactShadow, placeContact } from './car-model.js';
 import { ExhaustFlames } from './fx/exhaust.js';
 
 // An original low-poly rover, built from primitives. Forward is +x, up is +y.
@@ -129,6 +129,7 @@ export function buildRover() {
   );
   grip.rotation.x = -Math.PI / 2;
   grip.position.y = -0.6;
+  grip.visible = false;
   root.add(grip);
 
   const set = (mesh, amount, len, t) => {
@@ -191,6 +192,7 @@ export function buildRover() {
       lastRoll = 0;
       rearRoll = 0;
       body.rotation.set(0, 0, 0);
+      body.position.y = 0;
       body.add(model);
       vehicleEffects = bindVehicleEffects(model);
       if (wheelNodes.length) {
@@ -214,15 +216,13 @@ export function buildRover() {
     },
     // Highway: a full 3D pose — yaw about up, then pitch; the body rolls (lean) and squats on top.
     // steer: front wheel angle in rad, positive turns left. height: above the road, for the shadow.
-    pose3d(pos, yaw, pitch, lean, roll, jets, t, rearLock = false, steer = 0, lights = {}, { squat = 0, height = 0 } = {}) {
+    pose3d(pos, yaw, pitch, lean, roll, jets, t, rearLock = false, steer = 0, lights = {}, { squat = 0, height = 0, grade = 0, supported = true } = {}) {
       root.rotation.order = 'YZX';
       root.position.set(pos.x, pos.y, pos.z);
       root.rotation.set(0, yaw, pitch);
       body.rotation.set(lean, 0, squat);
       // The contact shadow stays on the road and fades as the car leaves it.
-      ground.visible = !!current;
-      ground.position.y = -0.6 - height + 0.02;
-      ground.material.opacity = Math.max(0, 1 - height / 3);
+      placeContact(ground, .6, height, pitch, grade, !!current && supported);
       drive(roll, jets, t, rearLock, steer, lights);
     },
   };
@@ -258,6 +258,8 @@ export function buildRover() {
     set(noseUp, j.spin < 0 ? 0.8 : 0, 0.7, t);
     set(tailDown, j.spin < 0 ? 0.8 : 0, 0.7, t);
     glow.intensity = j.boost ? 10 : 0;   // firelight on the road behind the car
-    grip.material.opacity += ((j.grip ? 0.22 : 0) - grip.material.opacity) * 0.2;
+    // A fully transparent plane still contributes to the AO depth pass.
+    grip.visible = !!j.grip;
+    grip.material.opacity = j.grip ? grip.material.opacity * 0.8 + 0.044 : 0;
   }
 }
